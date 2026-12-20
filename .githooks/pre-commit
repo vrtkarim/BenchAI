@@ -1,0 +1,5 @@
+#!/bin/sh
+if ! git diff --cached --no-textconv --quiet --diff-filter=ACMRT -- ':(icase,glob)**/*.pdf' ':(icase,glob)**/overview*'; then
+    echo "BenchAI keeps PDFs and overview files local. Unstage them before committing." >&2
+    exit 1
+fi

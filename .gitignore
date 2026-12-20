@@ -1,0 +1,38 @@
+# local documents
+*.[pP][dD][fF]
+[oO][vV][eE][rR][vV][iI][eE][wW]*
+
+# credentials and editor settings
+.env
+.env.*
+!.env.example
+secrets/
+*.pem
+*.key
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# python
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+*.egg-info/
+.ipynb_checkpoints/
+
+# runtime state and exports
+data/
+checkpoints/
+spark-warehouse/
+metastore_db/
+derby.log
+logs/
+*.log
+output/
+tmp/

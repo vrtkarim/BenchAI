@@ -38,5 +38,23 @@ services:
       kafka:
         condition: service_healthy
 
+  ingestion:
+    profiles: [ingestion]
+    build: ./ingestion
+    environment:
+      KAFKA_BOOTSTRAP_SERVERS: kafka:19092
+      INGESTION_DB: /data/observations.sqlite
+      HF_TOKEN: ${HF_TOKEN:-}
+      HUGGINGFACE_POLL_SECONDS: ${HUGGINGFACE_POLL_SECONDS:-1800}
+      GITHUB_POLL_SECONDS: ${GITHUB_POLL_SECONDS:-3600}
+      ARXIV_POLL_SECONDS: ${ARXIV_POLL_SECONDS:-21600}
+    volumes:
+      - ingestion-data:/data
+    depends_on:
+      kafka:
+        condition: service_healthy
+    stop_grace_period: 25s
+
 volumes:
   kafka-data:
+  ingestion-data:

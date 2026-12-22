@@ -6,30 +6,33 @@ From the project root in Ubuntu WSL, run `make up`, `make test` and `make topics
 
 If the broker fails, run `make ps` and `make logs`. If Docker reports permission denied, check `docker info` in the same WSL distribution. Use the distribution where your Docker engine is running.
 
-## 2. Publish the first real observation
+## 2. Collect the first batch
 
-- Create a branch with `git switch -c feat/hugging-face-collector`.
-- Create a Python collector under `ingestion/`. Use HTTPX for requests, Pydantic for validation and confluent-kafka for publishing.
-- Pick one model with a verified repository and paper. Record its Hub ID, GitHub repository and arXiv ID in a small watchlist.
-- Request the [Hugging Face model fields](https://huggingface.co/docs/huggingface_hub/en/package_reference/hf_api#huggingface_hub.HfApi.model_info) `downloadsAllTime` and `likes`. Record the observation time in UTC. The ordinary `downloads` field covers a rolling 30 days.
-- Match [the example](../examples/raw-event.json). Use the Hub ID as the Kafka key. Construct the event ID once from source, model ID and observation time. Preserve it across retries.
-- Enable producer idempotence, check delivery callbacks and flush on shutdown. Write to `data.raw`. Save the original snapshots under the ignored `data/` folder for replay.
+Run `make up` and start `make raw` in a separate terminal. Run `make ingest-once` from the project root. Check that the three sources share the Hub model ID as both the Kafka key and `entity_id`. Each source has its own payload and event ID.
 
-Start `make raw` in a separate terminal a few seconds before publishing. Check that the key matches the model ID and the JSON contains both counters. Press Ctrl+C to leave the consumer.
+| Source | Payload | Event time |
+| --- | --- | --- |
+| Hugging Face | Cumulative downloads, likes and model metadata | Time the API response was observed |
+| GitHub | Stars, forks, repository activity and latest release if present | Time the repository was observed |
+| arXiv | Paper ID, title, abstract, authors and links | Paper publication time |
 
-The first milestone is one real record that Person 2 can read in PySpark. Collect regularly from day one so Person 3 can compute 24-hour labels.
+Hugging Face `downloadsAllTime` is the cumulative field. Collect regular snapshots so Person 3 can calculate 24-hour growth. The arXiv collector stores the version and update time in the event ID, so polling an unchanged paper does not create a new event. Person 2 can join the paper by model ID even when it predates the activity window.
 
-## 3. Add the other sources
-
-Add GitHub stars and releases, then arXiv paper metadata. Link each observation to the same model ID. Add Hacker News reactions once the first three sources work. Keep the source-specific fields in `payload`.
-
-Give Person 2 a matching pair of model and repository observations. Give Person 3 a Python lookup function that returns the paper title, identifier and source link. Keep API tokens in an ignored local `.env` file.
+Run `make ingestion` to collect on the configured schedule. Unauthenticated GitHub requests share an IP quota. Start with the default watchlist and increase `GITHUB_POLL_SECONDS` as it grows. The arXiv collector batches IDs into a single request and waits at least three seconds between retry attempts. Add Hacker News when you need community reactions.
 
 ## 4. Handle failures and replay
 
-Set request timeouts and per-source rate limits. Honor `Retry-After` on HTTP 429. Use bounded exponential backoff with jitter for transient failures. Reject malformed payloads and count failures by source.
+The collectors validate API responses and make up to three attempts on transient failures. They honor `Retry-After` and the public GitHub rate reset when provided. Run `make test-ingestion` for the mocked 429 and Kafka delivery failure exercises.
 
-Simulate a 429 followed by a successful response. Verify that other collectors continue, the failed source recovers and the observation is published once. Replay a saved batch with the same IDs so Person 2 can verify deduplication.
+The `ingestion-data` volume keeps the SQLite archive, including pending events. Each event is saved before it is sent. When Kafka acknowledges delivery, the collector marks the observation delivered. Delivery resumes with the same event ID after a failure. Person 2 should deduplicate by that ID because a crash after Kafka acknowledges a write can cause replay.
+
+Copy an event ID from the collector logs to replay that event.
+
+```sh
+make replay-ingestion EVENT_ID='paste-the-full-event-id-here'
+```
+
+The replay produces another Kafka record with the original ID. Check that PySpark keeps one observation after deduplication. `make down` retains the Kafka and ingestion volumes.
 
 ## 5. Monitor the pipeline
 

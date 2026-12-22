@@ -1,0 +1,261 @@
+% run twice from the project root after creating output/pdf
+% pdflatex -output-directory=output/pdf docs/benchai-kafka.tex
+\documentclass[11pt,a4paper]{article}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern,tgpagella}
+\usepackage[scale=0.94]{tgheros}
+\ifdefined\pdfmapfile
+  \pdfmapfile{=qhv-ec.map}
+  \pdfmapfile{=qpl-ec.map}
+\fi
+\usepackage[margin=19mm,top=23mm,bottom=22mm,headheight=23pt,headsep=14pt,footskip=30pt]{geometry}
+\usepackage[expansion=false]{microtype}
+\usepackage{tabularx,booktabs,fancyhdr,tikz}
+\usetikzlibrary{arrows.meta,positioning}
+\usepackage{hyperref}
+
+\definecolor{ink}{HTML}{142F41}
+\definecolor{sea}{HTML}{006F68}
+\definecolor{pale}{HTML}{E5F4EF}
+\definecolor{sky}{HTML}{EAF1F7}
+\definecolor{blue}{HTML}{295780}
+\definecolor{muted}{HTML}{466073}
+\definecolor{hair}{HTML}{C7D7DC}
+\definecolor{gold}{HTML}{8A470F}
+\definecolor{sand}{HTML}{FFF1D8}
+\hypersetup{colorlinks=true,urlcolor=sea,linkcolor=sea,
+  pdftitle={Kafka in BenchAI | KRaft, topics and partitions},
+  pdfauthor={BenchAI},pdfsubject={How an observation moves through Kafka}}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{5pt}
+\setlength{\tabcolsep}{5pt}
+\raggedright
+\pagestyle{fancy}
+\fancyhf{}
+\fancyhead[L]{\sffamily\bfseries\color{ink}BenchAI\quad{\color{sea}/}\quad
+  \normalfont\sffamily\small\color{muted} Infrastructure guide}
+\fancyhead[R]{\sffamily\small\color{muted}Apache Kafka\enspace 4.1.1}
+\fancyfoot[L]{\sffamily\small\color{muted}\source}
+\fancyfoot[R]{\sffamily\bfseries\small\color{sea}\thepage\enspace/\enspace 5}
+\renewcommand{\headrule}{\hbox to\headwidth{\color{hair}\leaders\hrule height 0.6pt\hfill}}
+\renewcommand{\footrulewidth}{0pt}
+\newcommand{\source}{}
+\newcommand{\refline}[2]{\renewcommand{\source}{\href{#1}{#2}}}
+\newcommand{\intro}[3]{%
+  {\sffamily\bfseries\fontsize{10}{12}\selectfont\color{sea}#1\par}
+  \vspace{1pt}{\sffamily\bfseries\fontsize{25}{28}\selectfont\color{ink}#2\par}
+  \vspace{1pt}{\large\color{muted}#3\par}\vspace{3pt}}
+\newcommand{\sub}[1]{\par\addvspace{11pt}{\sffamily\bfseries\fontsize{14}{17}\selectfont\color{ink}#1\par}\nobreak}
+\newcommand{\term}[1]{{\sffamily\bfseries\color{sea}#1}}
+\newcommand{\code}[1]{\leavevmode{\ttfamily\color{ink}#1}}
+\newcommand{\key}[1]{\leavevmode{\sffamily\bfseries\small\color{muted}#1}}
+\newcommand{\note}[2]{\par\addvspace{8pt}\begingroup\setlength{\fboxsep}{10pt}%
+  \colorbox{pale}{\parbox{\dimexpr\linewidth-2\fboxsep\relax}{\raggedright
+    \term{#1}\enspace #2}}\par\endgroup}
+\newcommand{\shell}[1]{\par\begingroup\setlength{\fboxsep}{8pt}%
+  \colorbox{ink}{\parbox{\dimexpr\linewidth-2\fboxsep\relax}{%
+    \raggedright\ttfamily\fontsize{10}{13.4}\selectfont\color{white}#1}}\par\endgroup}
+\newcommand{\diagram}[1]{\par\addvspace{7pt}\begingroup\centering
+  \begin{tikzpicture}[x=1mm,y=1mm,>=Stealth,font=\sffamily\small,
+    flow/.style={->,line width=1.1pt,draw=sea},
+    stage/.style={rounded corners=2mm,inner sep=0pt,minimum height=14mm,
+      align=center,fill=sky,text=ink}]
+    #1
+  \end{tikzpicture}\par\endgroup}
+\newcolumntype{Y}{>{\raggedright\arraybackslash}X}
+\newcolumntype{L}[1]{>{\raggedright\arraybackslash}p{#1}}
+\newcommand{\sep}{\noalign{\vskip 1.5pt}\midrule[0.25pt]\noalign{\vskip 1.5pt}}
+\begin{document}
+\color{ink}
+\refline{https://kafka.apache.org/41/getting-started/introduction/}{Apache Kafka 4.1 \enspace / \enspace Introduction}
+\intro{01 \quad EVENT STREAMING}{Kafka in BenchAI}
+{At noon, a collector sees 12,500 downloads. If the streaming job is offline, how can it process that observation later?}
+
+\textbf{Apache Kafka} stores streams of events so that applications can write and read them independently. An event is a record of something that happened. Here, one event captures the cumulative download count at a particular moment.
+
+\diagram{
+  \node[stage,minimum width=38mm] (p) at (19,0) {\textbf{Producer}\\Python collector};
+  \node[stage,fill=ink,text=white,minimum width=43mm,minimum height=21mm] (b) at (83,0)
+     {\textbf{Kafka broker}\\[-1pt]\ttfamily data.raw};
+  \node[stage,minimum width=44mm,fill=pale] (a) at (148,10) {\textbf{Consumer A}\\Stream processor};
+  \node[stage,minimum width=44mm,fill=pale] (d) at (148,-10) {\textbf{Consumer B}\\Archive writer};
+  \draw[flow] (p.east) -- node[above,font=\sffamily\footnotesize]{writes} (b.west);
+  \draw[flow] (b.east) -- (115,0) |- (a.west);
+  \draw[flow] (115,0) |- (d.west);
+}
+{\small\color{muted}Planned data flow. Each consumer can read the same observation at its own pace.\par}
+
+\sub{What happens to the observation?}
+\term{1. Publish.} The Python collector acts as a \textbf{producer}. It sends a record to a named stream called a \textbf{topic}. BenchAI uses \code{data.raw} for original observations.
+
+\term{2. Store.} A Kafka server called a \textbf{broker} appends the record to one of the topic's ordered logs, called \textbf{partitions}. The broker returns the record's position when it acknowledges the write.
+
+\term{3. Read.} A \textbf{consumer} fetches records by position. Reading leaves the records in Kafka. When the streaming job restarts, it can resume from a saved position as long as those records are still available.
+
+\sub{One record from the BenchAI example}
+{\renewcommand{\arraystretch}{1.42}
+\begin{tabularx}{\linewidth}{@{}L{32mm}Y@{}}
+\toprule
+\key{Field} & \key{Value and purpose}\\ \midrule
+Kafka key & \code{demo-lab/demo-model} groups observations for this model.\\
+Event time & \code{12:00:00 UTC} records when the collector saw the count.\\
+Ingestion time & \code{12:00:02 UTC} records when the pipeline received it.\\
+Payload & \code{downloadsAllTime = 12500} and \code{likes = 42}.\\
+\bottomrule
+\end{tabularx}\par}
+\note{What limits replay?}{A topic's retention policy controls how long older records remain available. BenchAI plans to archive snapshots in Parquet for longer investigations.}
+
+\newpage
+\refline{https://kafka.apache.org/41/operations/kraft/}{Apache Kafka 4.1 \enspace / \enspace KRaft operations}
+\intro{02 \quad CLUSTER COORDINATION}{How KRaft coordinates Kafka}
+{When BenchAI creates a topic, which server decides where its partitions belong? Which server stores the download counts?}
+
+A \textbf{cluster} is a set of Kafka servers working together. In \textbf{KRaft} (Kafka Raft) mode, the servers use the Raft consensus protocol to agree on cluster metadata. This includes registered brokers, topic definitions and partition leaders. Kafka 4.1 manages this information internally, without a separate ZooKeeper service.
+
+\diagram{
+  \draw[rounded corners=2mm,draw=hair,line width=.8pt] (0,0) rectangle (169,45);
+  \node[anchor=west,text=muted,font=\sffamily\bfseries\small] at (4,39)
+    {One Kafka process \quad / \quad Node 1};
+  \node[stage,minimum width=70mm,minimum height=25mm,fill=pale] (left) at (40,17)
+    {\textbf{Controller}\\Maintains the metadata log\\Assigns partition leaders};
+  \node[stage,minimum width=70mm,minimum height=25mm] (right) at (129,17)
+    {\textbf{Broker}\\Stores the event logs\\Serves producers and consumers};
+  \draw[flow] (left.east) -- (right.west);
+}
+{\small\color{muted}In \code{compose.yaml}, \code{KAFKA\_PROCESS\_ROLES=broker,controller} enables both roles on node 1.\par}
+
+\sub{How the controllers agree}
+Controllers form a voting group called a \textbf{quorum}. They elect one active controller. It proposes changes to the metadata log. A change becomes committed once a majority of the voters have recorded it.
+
+{\renewcommand{\arraystretch}{1.35}
+\begin{tabularx}{\linewidth}{@{}L{40mm}L{32mm}Y@{}}
+\toprule
+\key{Voting controllers} & \key{Majority} & \key{Failures tolerated for new changes}\\ \midrule
+1 in BenchAI & 1 vote & 0. The only controller must be available.\\
+3 in a larger cluster & 2 votes & 1. Two voters can still agree.\\
+5 in a larger cluster & 3 votes & 2. Three voters can still agree.\\
+\bottomrule
+\end{tabularx}\par}
+
+\sub{Which address should I use?}
+\term{From Python in WSL}\quad \code{127.0.0.1:9092} reaches the port published on the host.
+
+\term{From a Compose service}\quad \code{kafka:19092} uses Docker's internal service name.
+
+\term{For controller traffic}\quad \code{1@kafka:9093} identifies the single voter in the static quorum. Application clients use one of the two broker addresses above.
+
+\note{What if node 1 stops?}{Both roles stop. The Docker volume preserves data across ordinary restarts, but no second broker can serve it. Adding controller voters alone would leave the number of copies of each event unchanged.}
+
+\newpage
+\refline{https://kafka.apache.org/41/getting-started/introduction/}{Apache Kafka 4.1 \enspace / \enspace Events and topics}
+\intro{03 \quad TOPICS}{Seven topics, one investigation}
+{A topic names a stream of related records. Which topic should a collector write to, and what does each downstream service produce?}
+
+In BenchAI, the producer selects a topic according to what a record represents. The application that reads it decides what to publish next. Kafka stores and delivers the records. The streaming job computes features, and the agents interpret them.
+
+\sub{An example from the planned pipeline}
+Suppose the same model shows 12,500 cumulative downloads at noon and 13,100 at 13:00. The counts below are illustrative. The seven topics already exist in the local setup.
+
+{\renewcommand{\arraystretch}{1.31}
+\begin{tabularx}{\linewidth}{@{}L{38mm}L{30mm}Y@{}}
+\toprule
+\key{Topic} & \key{Writer} & \key{Record in this investigation}\\ \midrule
+\code{data.raw} & Collector &
+Two source observations with the model ID, timestamps and original counters.\\ \sep
+\code{data.cleaned} & PySpark &
+Validated snapshots with a common model ID and UTC timestamps. Duplicate events are removed.\\ \sep
+\code{data.features} & PySpark &
+The model gained 600 downloads in one hour. The median gain for comparable hours was 150.\\ \sep
+\code{events.detected} & Detector &
+An alert records that the gain was four times the median, above an example threshold of three times.\\ \sep
+\code{agents.requests} & Coordinator &
+A request asks the Investigator to check whether the linked repository published a release.\\ \sep
+\code{agents.results} & Agents &
+The Investigator returns a release timestamp. The Analytics agent supplies a forecast. The Critic flags uncertainty.\\ \sep
+\code{decisions} & Decision agent &
+A recommendation to keep watching the model, with a confidence score and references to the evidence.\\
+\bottomrule
+\end{tabularx}\par}
+
+\sub{How do you trace one case?}
+Use \code{entity\_id} to link a model across APIs. Give each observation a stable \code{event\_id} so that retries can be recognized. Carry one \code{investigation\_id} through the requests, results and final decision for a spike.
+
+\note{Why keep separate topics?}{A new detection rule can read retained features again without polling the original APIs. A dashboard can read only \code{decisions} and avoid parsing every source observation.}
+
+\newpage
+\refline{https://kafka.apache.org/41/design/design/}{Apache Kafka 4.1 \enspace / \enspace Log design and consumer positions}
+\intro{04 \quad PARTITIONS AND OFFSETS}{Where does a record go?}
+{Each topic has three partitions in BenchAI. A producer writes one record to one partition. Each partition has its own sequence of positions.}
+
+A record's \textbf{offset} is its position within its partition. The combination of topic, partition and offset identifies a record in the log. For example, offset 1 in partition 0 and offset 1 in partition 1 refer to different records.
+
+\diagram{
+  \foreach \pos/\lab in {48/0,93/1,138/2}{
+    \node[font=\sffamily\bfseries\small,text=muted] at (\pos,42) {Offset \lab};
+  }
+  \foreach \row/\lab in {32/0,18/1,4/2}{
+    \node[anchor=west,text=ink,font=\sffamily\bfseries\small] at (0,\row) {P\lab};
+    \draw[->,draw=muted,line width=.6pt] (12,\row) -- (168,\row);
+  }
+  \foreach \col/\model/\clock in {48/B/12:04,93/C/12:10,138/B/12:56}{
+    \node[stage,minimum height=11mm,minimum width=41mm] at (\col,32) {Model \model\quad\clock};
+  }
+  \foreach \col/\clock in {48/12:00,93/13:00}{
+    \node[stage,minimum height=11mm,minimum width=41mm,fill=pale,text=sea] at (\col,18)
+      {\textbf{Model A}\quad\clock};
+  }
+  \node[stage,minimum height=11mm,minimum width=41mm,fill=sand,text=gold] at (138,18)
+      {\textbf{Model A}\quad 12:30};
+  \node[stage,minimum height=11mm,minimum width=41mm] at (48,4) {Model D\quad 12:15};
+  \node[stage,minimum height=11mm,minimum width=41mm] at (93,4) {Model E\quad 12:45};
+}
+{\small\color{muted}Illustrative \code{data.raw} log. Read left to right. Times are observation times. The amber record arrived late and was appended after the 13:00 observation.\par}
+
+\sub{Keys and order}
+The producer's \textbf{partitioner} chooses where to send each record. BenchAI's plan is to hash the model ID to select a partition. Identical key bytes map to the same partition while the partition count and hashing rule stay fixed. Adding partitions can change that mapping.
+
+Kafka preserves append order within each partition. There is no single order across all three. In P1, the 12:30 observation has offset 2. PySpark needs its event timestamp to place it in the correct time window.
+
+\sub{Consumers and progress}
+A \textbf{consumer group} shares work. With two members reading this topic, one could own P0 and P2 while the other owns P1. At most three members in that group can read distinct partitions simultaneously. A second group can read the entire topic independently.
+
+If a consumer has finished P1 offsets 0 and 1, it can commit \textbf{2} as the next offset to read. The log ends at position 3, so the group's lag on P1 is one record. Spark Structured Streaming tracks progress in its own checkpoints.
+
+\note{Partitions versus replicas}{Three partitions divide the work. A replication factor of one gives each partition a single copy. Seven topics therefore have 21 application partitions on one broker, with no backup broker.}
+
+\newpage
+\refline{https://kafka.apache.org/41/operations/kraft/}{Apache Kafka 4.1 \enspace / \enspace Metadata quorum tool}
+\intro{05 \quad PRACTICAL EXERCISE}{Inspect Kafka from WSL}
+{Open an Ubuntu WSL terminal in the BenchAI repository. Keep that terminal open while Docker runs inside WSL.}
+
+\sub{1 \quad Start the stack and inspect the topics}
+\shell{make build \quad\&\&\quad make up\\make ps\\make topics}
+The first command pulls the Kafka image, builds the Python administration image and starts the broker. When Kafka is healthy, the initialization script creates the missing topics. Running \code{make up} again preserves existing topics.
+
+\sub{2 \quad Read one partition description}
+\shell{Topic: data.raw \quad PartitionCount: 3 \quad ReplicationFactor: 1\\
+Topic: data.raw \quad Partition: 0 \quad Leader: 1 \quad Replicas: 1 \quad Isr: 1}
+{\small\color{muted}Selected fields from \code{make topics}. Other partitions and internal Kafka topics are omitted.\par}
+
+\term{Leader: 1} identifies the broker responsible for writes to partition 0.
+\term{Replicas: 1} lists the assigned broker IDs. \term{Isr: 1} lists the in-sync replicas. Here, both lists contain only broker 1. The replication factor gives the number of copies.
+
+\sub{3 \quad Find the active KRaft controller}
+\shell{docker compose exec -T kafka /opt/kafka/bin/kafka-metadata-quorum.sh \textbackslash\\
+\hspace*{2em}-{}-bootstrap-server kafka:19092 describe -{}-status}
+Look for \code{LeaderId} and \code{CurrentVoters}. In this setup node 1 is the sole voter and active controller. The partition leader in step 2 handles an event log. The controller here leads the cluster metadata log. One process happens to perform both jobs.
+
+\sub{4 \quad Test the broker and stop it}
+\shell{make test\\make down}
+\code{make test} checks the 21 partitions and their leaders. It writes and reads a message on a temporary topic, then deletes that topic. The test leaves \code{data.raw} empty on a fresh installation. To watch a live collector later, run \code{make raw} while the stack is up.
+
+\code{make down} removes the containers and network. The named \code{kafka-data} volume remains available for the next startup.
+
+\sub{Project files and further reading}
+{\small
+\code{compose.yaml} defines the roles and listeners. \code{infra/kafka/admin.py} defines the topics and test. \code{examples/raw-event.json} contains the sample observation.\par
+\href{https://kafka.apache.org/41/getting-started/introduction/}{Kafka concepts}
+\quad\textbar\quad \href{https://kafka.apache.org/41/design/design/}{Kafka design}
+\quad\textbar\quad \href{https://kafka.apache.org/41/operations/kraft/}{KRaft operations}
+\quad\textbar\quad \href{https://spark.apache.org/docs/latest/streaming/structured-streaming-kafka-integration.html}{Spark and Kafka}\par}
+\end{document}
